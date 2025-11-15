@@ -1,0 +1,21 @@
+
+{
+  "hosting": {
+    "public": "out",
+    "ignore": [
+      "firebase.json",
+      "**/.*",
+      "**/node_modules/**"
+    ],
+    "rewrites": [
+      {
+        "source": "/gerardocumentopdf",
+        "function": "gerardocumentopdf"
+      }
+    ]
+  },
+  "functions": {
+    "source": "functions",
+    "region": "southamerica-east1"
+  }
+}

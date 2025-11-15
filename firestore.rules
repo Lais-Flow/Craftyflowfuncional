@@ -1,0 +1,108 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===== Helpers =====
+    function userProfile(uid) {
+      return get(/databases/$(database)/documents/users/$(uid)).data;
+    }
+
+    function roleOf(uid) {
+      return userProfile(uid).role;
+    }
+
+    function isOwner() {
+      return request.auth != null && roleOf(request.auth.uid) == 'owner';
+    }
+
+    function isTester() {
+      return request.auth != null && roleOf(request.auth.uid) == 'tester';
+    }
+
+    function tenantIdOf(uid) {
+      let p = userProfile(uid);
+      return p.tenantId != null ? p.tenantId : uid;
+    }
+
+    // Se o doc ainda não tem tenantId (dados antigos), usa o tenant do usuário atual
+    function docTenantOrDefault(docTenant) {
+      return docTenant != null ? docTenant : tenantIdOf(request.auth.uid);
+    }
+
+    function sameTenant(docTenant) {
+      return request.auth != null && docTenant == tenantIdOf(request.auth.uid);
+    }
+    
+    // ===== Regra de Coleção para Listagem =====
+    // Permite que usuários autenticados listem documentos de coleções principais.
+    // A segurança de leitura de cada documento individual ainda é aplicada.
+    match /{collection}/{docId} where collection in ['pedidos', 'clientes', 'materiais', 'produtos'] {
+        allow list: if request.auth != null;
+    }
+
+    // ===== USERS =====
+    match /users/{userId} {
+      // Criar o PRÓPRIO perfil
+      allow create: if request.auth != null && request.auth.uid == userId;
+
+      // Ler: o próprio usuário OU o owner do mesmo tenant
+      allow read: if request.auth != null && (
+        request.auth.uid == userId ||
+        (isOwner() && tenantIdOf(userId) == tenantIdOf(request.auth.uid))
+      );
+
+      // Atualizar: somente o próprio usuário
+      allow update: if request.auth != null && request.auth.uid == userId;
+
+      // Sem delete
+      allow delete: if false;
+    }
+
+    // ===== APP DATA: pedidos =====
+    match /pedidos/{docId} {
+      allow read:   if request.auth != null && sameTenant(docTenantOrDefault(resource.data.tenantId));
+      allow create: if request.auth != null && sameTenant(request.resource.data.tenantId);
+      allow update, delete: if request.auth != null
+        && sameTenant(docTenantOrDefault(resource.data.tenantId))
+        && sameTenant(docTenantOrDefault(request.resource.data.tenantId));
+    }
+
+    // ===== APP DATA: clientes =====
+    match /clientes/{docId} {
+      allow read:   if request.auth != null && sameTenant(docTenantOrDefault(resource.data.tenantId));
+      allow create: if request.auth != null && sameTenant(request.resource.data.tenantId);
+      allow update, delete: if request.auth != null
+        && sameTenant(docTenantOrDefault(resource.data.tenantId))
+        && sameTenant(docTenantOrDefault(request.resource.data.tenantId));
+    }
+
+    // ===== APP DATA: materiais =====
+    match /materiais/{docId} {
+      allow read:   if request.auth != null && sameTenant(docTenantOrDefault(resource.data.tenantId));
+      allow create: if request.auth != null && sameTenant(request.resource.data.tenantId);
+      allow update, delete: if request.auth != null
+        && sameTenant(docTenantOrDefault(resource.data.tenantId))
+        && sameTenant(docTenantOrDefault(request.resource.data.tenantId));
+    }
+
+    // ===== APP DATA: produtos =====
+    match /produtos/{docId} {
+      // Leitura pública para o catálogo
+      allow read: if resource.data.publicado == true || (request.auth != null && sameTenant(docTenantOrDefault(resource.data.tenantId)));
+      allow create: if request.auth != null && sameTenant(request.resource.data.tenantId);
+      allow update, delete: if request.auth != null
+        && sameTenant(docTenantOrDefault(resource.data.tenantId))
+        && sameTenant(docTenantOrDefault(request.resource.data.tenantId));
+    }
+
+    // ===== CONFIG / ADM =====
+    match /config/{docId} {
+      allow read, write: if isOwner(); // apenas owner
+    }
+
+    // ===== Bloqueio padrão =====
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
